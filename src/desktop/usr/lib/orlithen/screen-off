@@ -1,0 +1,7 @@
+#!/bin/sh
+# Turns the screen off after the minutes chosen in Settings > Display. 0 is never.
+M=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/orlithen/screen-off" 2>/dev/null)
+case $M in ''|*[!0-9]*) M=15 ;; esac
+if [ "$M" -eq 0 ]; then exec xset s off -dpms; fi
+[ "$M" -le 500 ] || M=500
+exec xset s $((M * 60)) 0 +dpms dpms 0 0 $((M * 60))

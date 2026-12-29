@@ -32,3 +32,6 @@ background = "#2a1720"
 foreground = "#eaf2ff"
 frame_color = "#ff9e8a"
 timeout = 0
+# Messages wait until a full-screen game or video is over.
+[fullscreen_delay_everything]
+fullscreen = delay

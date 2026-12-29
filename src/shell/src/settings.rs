@@ -149,6 +149,22 @@ fn display() -> gtk::Box {
         }
     });
     b.add(&row("Text size", "Applies the next time you log in.", &scale));
+
+    let off = gtk::ComboBoxText::new();
+    for (id, t) in [("1", "1 minute"), ("5", "5 minutes"), ("10", "10 minutes"), ("15", "15 minutes"), ("30", "30 minutes"), ("60", "1 hour"), ("120", "2 hours"), ("0", "Never")] {
+        off.append(Some(id), t);
+    }
+    let cur = fs::read_to_string(conf("screen-off")).unwrap_or_default();
+    if !off.set_active_id(Some(cur.trim())) {
+        off.set_active_id(Some("15"));
+    }
+    off.connect_changed(|c| {
+        if let Some(m) = c.active_id() {
+            let _ = fs::write(conf("screen-off"), format!("{m}\n"));
+            out("/usr/lib/orlithen/screen-off", &[]);
+        }
+    });
+    b.add(&row("Turn off the screen", "After this long without using the mouse or keyboard. The computer itself stays on.", &off));
     b
 }
 
@@ -450,6 +466,9 @@ fn about(win: &gtk::Window) -> gtk::Box {
     b.add(&g);
     if !is_live() && std::path::Path::new("/etc/default/orlithen-windows").exists() {
         b.add(&first_system(win));
+    }
+    if !is_live() {
+        b.add(&row("Tell me about updates", "Looks once a day, and not on limited connections like a phone's hotspot.", &switch("update-news", is("update-news", true), |_| {})));
     }
     let u = button("Check for updates", true);
     u.set_halign(gtk::Align::Start);

@@ -438,14 +438,14 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "orl"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "orlithen-session"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "libc",
  "x11rb",
@@ -453,7 +453,7 @@ dependencies = [
 
 [[package]]
 name = "orlithen-shell"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "gio",
  "glib",

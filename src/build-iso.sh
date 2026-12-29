@@ -11,11 +11,11 @@ $C bash -c 'set -e
 apt-get install -y -q -o Dpkg::Options::=--force-overwrite /debs/*.deb
 cat > /etc/lsb-release <<L
 DISTRIB_ID=Orlithen
-DISTRIB_RELEASE=0.4.2
+DISTRIB_RELEASE=0.4.3
 DISTRIB_CODENAME=noble
-DISTRIB_DESCRIPTION="Orlithen OS 0.4.2"
+DISTRIB_DESCRIPTION="Orlithen OS 0.4.3"
 L
-printf "Orlithen OS 0.4.2 \\\\n \\\\l\n\n" > /etc/issue; echo "Orlithen OS 0.4.2" > /etc/issue.net
+printf "Orlithen OS 0.4.3 \\\\n \\\\l\n\n" > /etc/issue; echo "Orlithen OS 0.4.3" > /etc/issue.net
 rm -f /etc/update-motd.d/* /etc/legal
 echo orlithen > /etc/hostname
 printf "127.0.0.1 localhost\n127.0.1.1 orlithen\n::1 localhost ip6-localhost ip6-loopback\n" > /etc/hosts

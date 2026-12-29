@@ -75,6 +75,7 @@ fn main() {
         },
         "gaming" => drivers::gaming(&c),
         "refresh" => root().and_then(|_| refresh(&c)),
+        "check" => check(&c),
         "clean" => clean(&c),
         "version" => {
             println!("orl {}", env!("CARGO_PKG_VERSION"));
@@ -97,6 +98,7 @@ fn help(c: &Ctx) {
         ("orl install <app>", "Install one or more apps"),
         ("orl remove <app>", "Remove apps"),
         ("orl update", "Update the system and all apps"),
+        ("orl check", "See if there are updates, without installing them"),
         ("orl search <words>", "Find apps"),
         ("orl info <app>", "Show details about an app"),
         ("orl list", "Show the apps you have added"),
@@ -303,11 +305,16 @@ fn refresh(c: &Ctx) -> Res {
 }
 
 fn fresh() -> bool {
+    younger(1)
+}
+
+/// Was the app list refreshed in the last few days?
+fn younger(days: u64) -> bool {
     fs::metadata(STAMP)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .is_some_and(|d| d < Duration::from_secs(24 * 3600))
+        .is_some_and(|d| d < Duration::from_secs(days * 24 * 3600))
 }
 
 /// What APT would do: (installed or upgraded, removed).
@@ -529,14 +536,9 @@ fn remove(c: &Ctx, names: &[String]) -> Res {
     Ok(())
 }
 
-fn update(c: &Ctx) -> Res {
-    root()?;
-    c.say("Checking for updates...");
-    refresh(c)?;
-    let (inst, removed) = plan(&["dist-upgrade"])?;
-    guard(&removed)?;
-    let mut apps = Vec::new();
-    let mut missed = false;
+/// Newer versions of Orlithen's own apps, and whether GitHub couldn't be reached.
+fn own_updates() -> (Vec<(&'static str, String, Release)>, bool) {
+    let (mut apps, mut missed) = (Vec::new(), false);
     for (pkg, _, repo) in OWN {
         let Some(have) = installed_version(pkg) else { continue };
         // Trouble with GitHub must not block system updates. A 404 means nothing is published there yet.
@@ -546,6 +548,47 @@ fn update(c: &Ctx) -> Res {
             _ => {}
         }
     }
+    (apps, missed)
+}
+
+/// Says what `orl update` would find. The desktop runs this once a day, so there the big
+/// app list is only downloaded once a week, and Orlithen's own apps are asked about each time.
+fn check(c: &Ctx) -> Res {
+    list_from(c, if c.machine { younger(7) } else { fresh() })?;
+    let (inst, _) = plan(&["dist-upgrade"])?;
+    let (apps, missed) = own_updates();
+    if c.machine {
+        if missed {
+            return Err("Couldn't reach GitHub.".into());
+        }
+        println!("UPDATES {}\t{}", inst.len(), apps.iter().map(|(p, _, r)| format!("{p} {}", r.version)).collect::<Vec<_>>().join(", "));
+        return Ok(());
+    }
+    for (p, have, r) in &apps {
+        c.say(&format!("  {}  {have} -> {}", c.bold(p), r.version));
+    }
+    if !inst.is_empty() {
+        c.say(&format!("  {} system and app updates", inst.len()));
+    }
+    if missed {
+        c.say("Couldn't reach GitHub to check Orlithen's own apps.");
+    }
+    c.say(if inst.is_empty() && apps.is_empty() { "Nothing new to install." } else { "To install them: orl update" });
+    Ok(())
+}
+
+/// These only start working after a restart.
+fn needs_restart(p: &str) -> bool {
+    ["linux-image-", "nvidia-driver-", "linux-modules-nvidia-", "libc6"].iter().any(|s| p.starts_with(s)) || p == "systemd"
+}
+
+fn update(c: &Ctx) -> Res {
+    root()?;
+    c.say("Checking for updates...");
+    refresh(c)?;
+    let (inst, removed) = plan(&["dist-upgrade"])?;
+    guard(&removed)?;
+    let (apps, missed) = own_updates();
     let end = if missed { "Couldn't reach GitHub to check Orlithen's own apps. Everything else is up to date." } else { "Everything is up to date." };
     if inst.is_empty() && apps.is_empty() {
         c.say(end);
@@ -572,6 +615,9 @@ fn update(c: &Ctx) -> Res {
     }
     let _ = fs::remove_dir_all("/var/cache/orl");
     let _ = apt(c, &["clean"], 100.0, 100.0);
+    if inst.iter().any(|p| needs_restart(p)) {
+        let _ = fs::write("/run/reboot-required", "");
+    }
     c.say(&format!("Done. {end}"));
     if fs::metadata("/run/reboot-required").is_ok() {
         c.say("Restart your computer to finish.");
@@ -615,10 +661,15 @@ fn rank(name: &str, q: &str) -> (u8, bool, usize) {
 
 /// Downloads the app list if this system has never had one.
 fn have_list(c: &Ctx) -> Res {
-    if fs::metadata(STAMP).is_err() {
+    list_from(c, fs::metadata(STAMP).is_ok())
+}
+
+/// Downloads the app list unless the one here is good enough.
+fn list_from(c: &Ctx, good: bool) -> Res {
+    if !good {
         // A new system starts without the list, to keep the ISO small.
         if !c.machine {
-            c.say("Getting the app list for the first time...");
+            c.say("Refreshing the app list...");
         }
         let st = if unsafe { geteuid() } == 0 {
             refresh(c)?;
@@ -744,6 +795,12 @@ mod tests {
         for bad in ["", "-y", "a b", "../x", "x;y", "x/y", "Vlc"] {
             assert!(!valid(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn restarts() {
+        assert!(needs_restart("linux-image-7.0.0-57-generic") && needs_restart("nvidia-driver-580") && needs_restart("libc6"));
+        assert!(!needs_restart("vlc") && !needs_restart("systemd-timesyncd"));
     }
 
     #[test]

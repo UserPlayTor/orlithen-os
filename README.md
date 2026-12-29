@@ -16,6 +16,7 @@ A lightweight Linux system by Umbrilogue, with its own desktop, its own package 
 | `orl install <app>` | Install apps |
 | `orl remove <app>` | Remove apps |
 | `orl update` | Update the system and all apps |
+| `orl check` | See if there are updates |
 | `orl search <words>` | Find apps |
 | `orl drivers install` | Install every missing driver |
 | `orl gaming` | Set up Steam and gaming tools |

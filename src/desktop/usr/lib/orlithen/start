@@ -32,7 +32,7 @@ else
     $1 == "1280x800" { a = $1 } $1 == "1024x768" { b = $1 }
     END { if (o && w && w < 1024 && (a || b)) print o, (a ? a : b) }' | while read -r OUT MODE; do xrandr --output "$OUT" --mode "$MODE"; done
 fi
-xset s 600 dpms 0 0 900
+/usr/lib/orlithen/screen-off
 command -v xdg-user-dirs-update >/dev/null && xdg-user-dirs-update
 
 /usr/lib/orlithen/mouse

@@ -14,7 +14,7 @@ for n in drivers menu quick settings software setup welcome; do ln -s ../lib/orl
 mkdir -p $D/usr/share/bash-completion/completions
 cat > $D/usr/share/bash-completion/completions/orl <<'C'
 _orl(){ local c=${COMP_WORDS[COMP_CWORD]}
-  if [ $COMP_CWORD = 1 ]; then COMPREPLY=($(compgen -W "install remove update search info list drivers gaming clean help" -- "$c"))
+  if [ $COMP_CWORD = 1 ]; then COMPREPLY=($(compgen -W "install remove update check search info list drivers gaming clean help" -- "$c"))
   else case ${COMP_WORDS[1]} in
     install|info) COMPREPLY=($(apt-cache --no-generate pkgnames "$c" 2>/dev/null)) ;;
     remove) COMPREPLY=($(orl list 2>/dev/null | grep -- "^$c")) ;;
@@ -61,6 +61,8 @@ fi
 systemctl enable orlithen-graphics.service >/dev/null 2>&1 || true
 # The start image has to learn that nouveau no longer loads by itself.
 if [ "$1" = configure ] && [ -n "$2" ] && dpkg --compare-versions "$2" lt 0.4.1 && ls /boot/initrd.img-* >/dev/null 2>&1; then update-initramfs -u -k all || true; fi
+# The desktop that is running now is still the old one.
+if [ "$1" = configure ] && [ -n "$2" ] && [ ! -e /run/orlithen-live ]; then : > /run/reboot-required || true; fi
 if [ -d /boot/grub/themes/orlithen ]; then cp -r /usr/share/grub/themes/orlithen /boot/grub/themes/; fi
 C
 cat > $D/DEBIAN/postrm <<'C'

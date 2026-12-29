@@ -188,6 +188,66 @@ fn search(ui: &Rc<Ui>, q: &str) {
     });
 }
 
+/// Once a day, quietly: says so when there's something to update.
+pub fn check() {
+    let off = |f: &str| std::fs::read_to_string(conf(f)).is_ok_and(|s| s.trim() == "off");
+    let older = |f: &str, hours: u64| std::fs::metadata(conf(f)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|d| d.as_secs() > hours * 3600);
+    if is_live() || off("update-news") || !older("updates-checked", 20) {
+        return;
+    }
+    // A phone's hotspot and other limited connections are not for this.
+    if out("nmcli", &["-g", "GENERAL.METERED", "device", "show"]).lines().any(|l| l.starts_with("yes")) {
+        return;
+    }
+    let found = out("orl", &["--machine", "check"]);
+    let Some((n, apps)) = found.lines().find_map(|l| l.strip_prefix("UPDATES ")?.split_once('\t')) else { return };
+    let _ = std::fs::write(conf("updates-checked"), "");
+    let n: usize = n.parse().unwrap_or(0);
+    let told = std::fs::read_to_string(conf("updates-told")).unwrap_or_default();
+    // Something new from Orlithen is news at once; the rest every three days at most.
+    if (n == 0 && apps.is_empty()) || (told.trim() == apps && !older("updates-told", 72)) {
+        return;
+    }
+    let _ = std::fs::write(conf("updates-told"), apps);
+    let answer = out("notify-send", &["-a", "Software", "-i", "orlithen-software", "-t", "20000", "-A", "default=Update", "Updates are available", &news(n, apps)]);
+    if answer.trim() == "default" {
+        spawn("orlithen-software", &["update"]);
+    }
+}
+
+fn news(n: usize, apps: &str) -> String {
+    let mut v: Vec<String> = apps.split(", ").filter_map(|a| a.split_once(' ')).map(|(p, ver)| {
+        let name = match p { "orlithen-desktop" => "Orlithen OS", "orlithen" => "Orlithen Browser", "orlithen-connect" => "Orlithen Connect", "orlithen-play" => "Orlithen Play", "hollowmere-asylum" => "Hollowmere Asylum", o => o };
+        format!("{name} {ver}")
+    }).collect();
+    if n > 0 {
+        v.push(format!("{n} system and app update{}", if n == 1 { "" } else { "s" }));
+    }
+    format!("{}. Click to install.", v.join(", "))
+}
+
+#[test]
+fn update_news() {
+    assert_eq!(news(1, ""), "1 system and app update. Click to install.");
+    assert_eq!(news(12, "orlithen-desktop 0.4.3, hollowmere-asylum 1.0.1"), "Orlithen OS 0.4.3, Hollowmere Asylum 1.0.1, 12 system and app updates. Click to install.");
+}
+
+/// Some updates only work after a restart, which is easy to miss in a line of text.
+fn restart(ui: &Ui) {
+    if !std::path::Path::new("/run/reboot-required").exists() {
+        return;
+    }
+    let win = ui.foot.toplevel().and_then(|w| w.downcast::<gtk::Window>().ok());
+    let d = gtk::MessageDialog::new(win.as_ref(), gtk::DialogFlags::MODAL, gtk::MessageType::Info, gtk::ButtonsType::None, "Restart to finish the update.\n\nSave your work first. Until you restart, the old version keeps running.");
+    d.add_button("Later", gtk::ResponseType::Cancel);
+    d.add_button("Restart now", gtk::ResponseType::Accept);
+    let r = d.run();
+    d.close();
+    if r == gtk::ResponseType::Accept {
+        spawn("/usr/lib/orlithen/power", &["restart"]);
+    }
+}
+
 fn work(ui: &Rc<Ui>, args: &[&str], doing: &str) {
     if ui.busy.get() {
         return;
@@ -199,6 +259,7 @@ fn work(ui: &Rc<Ui>, args: &[&str], doing: &str) {
     ui.note.style_context().remove_class("bad");
     let mut cmd = vec!["pkexec", "/usr/bin/orl", "--machine"];
     cmd.extend(args);
+    let updating = args.first() == Some(&"update");
     let (u, doing) = (ui.clone(), doing.to_string());
     let last = RefCell::new(String::new());
     let err = RefCell::new(String::new());
@@ -226,6 +287,9 @@ fn work(ui: &Rc<Ui>, args: &[&str], doing: &str) {
                     search(&u, q);
                     u.foot.show();
                     u.note.set_text(&note);
+                }
+                if updating {
+                    restart(&u);
                 }
             } else {
                 u.note.style_context().add_class("bad");

@@ -20,6 +20,9 @@ fn main() {
     if name == "orlithen-drivers" && arg == "check" {
         return drivers::check();
     }
+    if name == "orlithen-software" && arg == "check" {
+        return software::check();
+    }
     util::style();
     match name.as_str() {
         "orlithen-menu" => menu::open(),

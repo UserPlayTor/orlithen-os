@@ -65,6 +65,14 @@ fn uevents() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     paint();
     std::thread::spawn(watch_devices);
+    // Asks if there are updates. The check itself makes sure that's once a day at most.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(120));
+        loop {
+            let _ = Command::new("orlithen-software").arg("check").status();
+            std::thread::sleep(Duration::from_secs(3 * 3600));
+        }
+    });
     let (conn, screen) = x11rb::connect(None)?;
     let root = conn.setup().roots[screen].root;
     conn.randr_select_input(root, NotifyMask::SCREEN_CHANGE)?;

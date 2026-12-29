@@ -19,5 +19,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' src/Cargo.toml | head -1)
-          gh release view "v$V" >/dev/null 2>&1 || gh release create "v$V" --target "$GITHUB_SHA" --title "Orlithen OS $V" --notes "Orlithen OS $V. Read the guide and back up your files before installing."
+          new=; gh release view "v$V" >/dev/null 2>&1 || new=1
+          # A new release stays hidden until all its files are there.
+          [ -z "$new" ] || gh release create "v$V" --draft --target "$GITHUB_SHA" --title "Orlithen OS $V" --notes-file docs/release-notes.md
           gh release upload "v$V" "out/orlithen-os-$V-amd64.iso" "out/orlithen-os-$V-amd64.iso.sha256" docs/Orlithen-OS-Guide.pdf --clobber
+          # The update files, which installed systems look for. Ones that are already there stay as they are.
+          have=$(gh release view "v$V" --json assets --jq '.assets[].name')
+          for f in "out/orlithen-desktop_${V}_amd64.deb" apps/orlithen-play_*_amd64.deb apps/hollowmere-asylum_*_amd64.deb; do
+            grep -qxF "$(basename "$f")" <<< "$have" || gh release upload "v$V" "$f"
+          done
+          [ -z "$new" ] || gh release edit "v$V" --draft=false --latest
