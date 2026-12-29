@@ -1,0 +1,25 @@
+#!/bin/bash
+# Prepares the try-it-out session. Only ever runs from the ISO, never on an installed system.
+set -e
+grep -qw boot=live /proc/cmdline || exit 0
+mkdir -p /run/orlithen-live; chmod 755 /run/orlithen-live
+if ! id live >/dev/null 2>&1; then
+  useradd -m -s /bin/bash -c "Live session" -G sudo,adm,audio,video,plugdev,netdev,cdrom live
+  usermod -aG gamemode live 2>/dev/null || true
+  passwd -d live >/dev/null
+fi
+echo 'live ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/live; chmod 440 /etc/sudoers.d/live
+cat > /etc/polkit-1/rules.d/00-live.rules <<'R'
+polkit.addRule(function(action, subject) { if (subject.user == "live" && subject.local) return polkit.Result.YES; });
+R
+cat > /etc/lightdm/lightdm.conf.d/90-live.conf <<'R'
+[Seat:*]
+autologin-user=live
+autologin-user-timeout=0
+R
+# There is no password to unlock a keyring with, so the live session gets an open one.
+K=/home/live/.local/share/keyrings; mkdir -p $K
+printf '[keyring]\ndisplay-name=Live\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n' > $K/live.keyring
+printf live > $K/default; chmod 700 $K; chmod 600 $K/*
+cp /usr/share/orlithen/orlithen-setup.desktop /usr/share/applications/
+chown -R live:live /home/live

@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["orl", "shell", "session"]
+[workspace.package]
+version = "0.4.2"
+edition = "2021"
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

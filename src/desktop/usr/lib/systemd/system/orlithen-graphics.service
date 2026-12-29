@@ -1,0 +1,12 @@
+[Unit]
+Description=Choose the graphics driver
+Before=display-manager.service lightdm.service
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/orlithen/graphics
+TimeoutStartSec=45
+
+[Install]
+WantedBy=graphical.target

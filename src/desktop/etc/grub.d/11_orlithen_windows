@@ -1,0 +1,16 @@
+#!/bin/sh
+# Puts Windows in the start menu. The installer writes down where it is.
+set -e
+[ -r /etc/default/orlithen-windows ] || exit 0
+. /etc/default/orlithen-windows
+[ -n "$WINDOWS_ESP" ] && [ -d /sys/firmware/efi ] || exit 0
+echo "Adding Windows to the start menu" >&2
+cat <<X
+menuentry "Windows" --class windows {
+  insmod part_gpt
+  insmod fat
+  insmod chain
+  search --no-floppy --fs-uuid --set=root $WINDOWS_ESP
+  chainloader /EFI/Microsoft/Boot/bootmgfw.efi
+}
+X

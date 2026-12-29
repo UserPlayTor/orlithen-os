@@ -1,0 +1,18 @@
+#!/bin/sh
+# Applies the "Even mouse movement" setting to every mouse that supports it.
+case $(cat "${XDG_CONFIG_HOME:-$HOME/.config}/orlithen/mouse-flat" 2>/dev/null) in
+  on) A=0 F=1 ;;
+  off) A=1 F=0 ;;
+  *) exit 0 ;;
+esac
+for id in $(xinput list --id-only 2>/dev/null); do
+  # "(302):	1, 0" on older versions, "1, 0, 0" on newer ones; touchpads keep their own.
+  P=$(xinput list-props "$id" 2>/dev/null)
+  case $P in *"libinput Tapping Enabled ("*) continue ;; esac
+  N=$(printf '%s\n' "$P" | sed -n 's/.*libinput Accel Profile Enabled (.*:[[:space:]]*//p' | tr ',' '\n' | wc -l)
+  case $N in
+    2) xinput set-prop "$id" "libinput Accel Profile Enabled" $A $F ;;
+    3) xinput set-prop "$id" "libinput Accel Profile Enabled" $A $F 0 ;;
+  esac
+done
+exit 0

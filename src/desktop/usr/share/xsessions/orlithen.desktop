@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Orlithen
+Comment=The Orlithen desktop
+Exec=/usr/lib/orlithen/start
+Type=Application
+DesktopNames=Orlithen

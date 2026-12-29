@@ -1,0 +1,11 @@
+[Unit]
+Description=Orlithen OS live session
+ConditionKernelCommandLine=boot=live
+Before=display-manager.service lightdm.service systemd-user-sessions.service
+After=systemd-sysusers.service local-fs.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/orlithen/live
+[Install]
+WantedBy=multi-user.target

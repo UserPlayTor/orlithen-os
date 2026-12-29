@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Change how Orlithen OS looks and works
+Exec=orlithen-settings
+Icon=orlithen-settings
+Categories=Settings;
+Keywords=gaming;wallpaper;sound;keyboard;display;time;
+StartupNotify=true

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refreshing the app list changes nothing on the system, so it needs no password.
+exec /usr/bin/orl refresh

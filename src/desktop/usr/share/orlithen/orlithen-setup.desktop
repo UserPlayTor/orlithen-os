@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Install Orlithen OS
+Comment=Put Orlithen OS on this computer
+Exec=orlithen-setup
+Icon=orlithen-setup
+Categories=System;
+Keywords=installer;disk;
+StartupNotify=true

@@ -1,0 +1,10 @@
+PRETTY_NAME="Orlithen OS 0.4.2"
+NAME="Orlithen OS"
+VERSION_ID="0.4.2"
+VERSION="0.4.2"
+VERSION_CODENAME=noble
+ID=orlithen
+ID_LIKE="ubuntu debian"
+HOME_URL="https://userplaytor.github.io/orlithen-updates/"
+UBUNTU_CODENAME=noble
+LOGO=orlithen-logo

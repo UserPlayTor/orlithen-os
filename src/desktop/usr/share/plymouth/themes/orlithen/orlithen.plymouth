@@ -1,0 +1,7 @@
+[Plymouth Theme]
+Name=Orlithen
+Description=Orlithen OS start screen
+ModuleName=script
+[script]
+ImageDir=/usr/share/plymouth/themes/orlithen
+ScriptFile=/usr/share/plymouth/themes/orlithen/orlithen.script

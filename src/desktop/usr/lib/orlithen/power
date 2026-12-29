@@ -1,0 +1,7 @@
+#!/bin/sh
+case $1 in
+  lock) exec dm-tool lock ;;
+  logout) exec openbox --exit ;;
+  restart) exec systemctl reboot ;;
+  off) exec systemctl poweroff ;;
+esac

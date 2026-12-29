@@ -1,0 +1,206 @@
+#!/usr/bin/python3 -I
+"""Looks at this computer's disks for the installer. Only reads, never writes.
+
+Prints one line per finding, fields separated by tabs:
+  MACHINE   uefi|bios
+  DISK      path size model table empty|used|windows
+  FREE      disk start-sector size-in-bytes
+  SHRINK    partition disk size label max-bytes-for-orlithen
+  NOTE      code text              (why something isn't offered, or a warning)
+"""
+import json
+import os
+import subprocess
+import sys
+
+GB = 10**9
+MIB = 1 << 20
+NEED = 20 * GB          # the least we offer to install next to another system
+SPARE = 20 * GB         # what Windows keeps free for itself, on top of its files
+ESP = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
+
+
+def run(*cmd):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}, timeout=600)
+        return r.returncode, r.stdout, r.stderr
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, "", str(e)
+
+
+def say(*f):
+    print("\t".join(str(x).replace("\t", " ").replace("\n", " ") for x in f), flush=True)
+
+
+def free_regions(table, sector):
+    """Unused gaps between partitions, trimmed to whole MiB. In sectors."""
+    step = MIB // sector
+    first, last = table["firstlba"], table["lastlba"]
+    parts = sorted((p["start"], p["start"] + p["size"]) for p in table.get("partitions", []))
+    gaps, at = [], first
+    for a, b in parts + [(last + 1, last + 1)]:
+        lo, hi = -(-at // step) * step, a // step * step
+        if hi > lo:
+            gaps.append((lo, hi - lo))
+        at = max(at, b)
+    return gaps
+
+
+def min_ntfs(text):
+    """The smallest size ntfsresize says the files fit in, in bytes."""
+    for line in text.splitlines():
+        if line.startswith("You might resize at "):
+            return int(line.split()[4])
+    return None
+
+
+def room(size, smallest):
+    """How much Orlithen OS may take: Windows keeps its files, 15% more, and 20 GB."""
+    keep = max(int(smallest * 1.15), smallest + SPARE)
+    return max(0, size - keep) // MIB * MIB
+
+
+def check_ntfs(dev):
+    """(ok, reason, smallest size). Refuses anything that isn't cleanly shut down."""
+    code, _, _ = run("ntfs-3g.probe", "--readwrite", dev)
+    if code == 14:
+        return False, "sleeping", None
+    if code == 15:
+        return False, "unclean", None
+    if code != 0:
+        return False, "unreadable", None
+    code, out, err = run("ntfsresize", "--info", "--no-progress-bar", dev)
+    small = min_ntfs(out)
+    if code != 0 or small is None:
+        return False, "unclean", None
+    return True, "", small
+
+
+WHY = {
+    "sleeping": "Windows isn't fully shut down (Fast Startup keeps it asleep), so I can't safely make it smaller. In Windows, hold Shift while you click Shut down, then start the installer again.",
+    "unclean": "Windows' disk needs a check first. Start Windows, let it finish, restart it once, shut it down while holding Shift, then come back.",
+    "unreadable": "I can't read Windows' disk safely, so I won't change it.",
+    "bitlocker": "Windows' disk is protected by BitLocker, so only Windows can make it smaller. In Windows, open Disk Management, right-click C:, choose Shrink Volume and free at least 25 GB. Then come back and use that free space.",
+    "small": "Windows doesn't have enough free space to share. Free up some room in Windows, then come back.",
+}
+
+
+def main():
+    uefi = os.path.isdir("/sys/firmware/efi")
+    say("MACHINE", "uefi" if uefi else "bios")
+    _, live, _ = run("findmnt", "-no", "SOURCE", "/run/live/medium")
+    live = live.strip()
+    _, out, _ = run("lsblk", "-Jbo", "NAME,PATH,PKNAME,SIZE,TYPE,RO,MODEL,FSTYPE,LABEL,PARTTYPE")
+    top = json.loads(out or "{}").get("blockdevices", [])
+    for d in top:
+        path, size = d["path"], int(d["size"] or 0)
+        if d["type"] != "disk" or d["ro"] or not size or path.startswith("/dev/zram") or (live and live.startswith(path)):
+            continue
+        # Depending on its options lsblk nests partitions or lists them flat: take both.
+        kids = {k["path"]: k for k in d.get("children", []) + [x for x in top if x.get("pkname") == d["name"]]}
+        locked = [k for k in kids.values() if (k["fstype"] or "").lower() == "bitlocker"]
+        ntfs = [k for k in kids.values() if k["fstype"] == "ntfs"]
+        big = [k for k in ntfs if int(k["size"]) >= 30 * GB]
+        esps = [k for k in kids.values() if (k["parttype"] or "").upper() == ESP and k["fstype"] == "vfat"]
+        windows = bool(locked or big)
+        code, js, _ = run("sfdisk", "--json", path)
+        table = json.loads(js)["partitiontable"] if code == 0 and js.strip() else None
+        label = table["label"] if table else "none"
+        # "Empty" is the one word that must never be wrong, so every check has to agree.
+        _, marks, _ = run("wipefs", "--no-act", "--noheadings", "--output", "TYPE", path)
+        traces = set(marks.split()) - {"gpt", "PMBR", "dos"}
+        empty = not kids and not d["fstype"] and not traces and not (table or {}).get("partitions")
+        if "BitLocker" in traces or (not kids and (table or {}).get("partitions")):
+            windows = windows or any(p.get("type", "").upper() == "E3C9E316-0B5C-4DB8-817D-F92DF00215AE" for p in (table or {}).get("partitions", []))
+        say("DISK", path, size, (d["model"] or "Disk").strip(), label, "windows" if windows else "empty" if empty else "used")
+        if locked:
+            say("NOTE", "recovery-key", "This PC uses BitLocker. After installing, Windows may ask once for your BitLocker recovery key. Make sure you have it before you go on: it's at account.microsoft.com/devices/recoverykey.")
+        if not kids:
+            continue
+        if label != "gpt" or not uefi:
+            if windows:
+                say("NOTE", "bios", "Windows on this PC starts the older way (BIOS), and sharing the disk only works with UEFI." if label != "gpt" else "This installer was started the older way (BIOS). To install next to Windows, restart and pick the entry for your USB stick that says UEFI.")
+            continue
+        if not esps:
+            continue
+        sector = table.get("sectorsize", 512)
+        for start, count in free_regions(table, sector):
+            if count * sector >= NEED:
+                say("FREE", path, start, count * sector)
+        for k in locked:
+            if int(k["size"]) >= 30 * GB:
+                say("NOTE", "bitlocker", WHY["bitlocker"])
+        for k in big:
+            ok, why, small = check_ntfs(k["path"])
+            most = room(int(k["size"]), small) if ok else 0
+            if ok and most < NEED:
+                ok, why = False, "small"
+            if ok:
+                say("SHRINK", k["path"], path, k["size"], k["label"] or "Windows", most)
+            else:
+                say("NOTE", why, WHY[why])
+
+
+def test():
+    t = {"firstlba": 34, "lastlba": 1_000_000, "partitions": [{"start": 2048, "size": 204800}, {"start": 500_001, "size": 100}]}
+    assert free_regions(t, 512) == [(206848, 499712 - 206848), (501760, 999424 - 501760)]
+    assert free_regions({"firstlba": 34, "lastlba": 10_000}, 512) == [(2048, 6144)]
+    # Partitions listed out of order, and touching each other.
+    t["partitions"] = [{"start": 206848, "size": 793152}, {"start": 2048, "size": 204800}]
+    assert free_regions(t, 512) == []
+    assert min_ntfs("x\nYou might resize at 5368709120 bytes or 5369 MB (freeing 1 MB).\n") == 5368709120
+    assert min_ntfs("ERROR") is None
+    assert room(100 * GB, 90 * GB) == 0
+    assert abs(room(500 * GB, 100 * GB) - 380 * GB) < 2 * MIB
+    assert abs(room(1000 * GB, 400 * GB) - 540 * GB) < 2 * MIB
+
+    # A whole Windows PC, with partitions nested and flat.
+    global run
+    part = lambda n, size, fs, kind: {"name": f"sda{n}", "path": f"/dev/sda{n}", "pkname": "sda", "size": size, "type": "part", "ro": False, "model": None, "fstype": fs, "label": "Windows" if n == 3 else None, "parttype": kind}
+    parts = [part(1, 104857600, "vfat", ESP.lower()), part(2, 16777216, None, "x"), part(3, 200 * GB, "ntfs", "y")]
+    disk = {"name": "sda", "path": "/dev/sda", "pkname": None, "size": 300 * GB, "type": "disk", "ro": False, "model": "Test", "fstype": None}
+    table = {"label": "gpt", "firstlba": 34, "lastlba": 300 * GB // 512 - 34, "sectorsize": 512, "partitions": [{"start": 2048, "size": 204800}, {"start": 206848, "size": 32768, "type": "E3C9E316-0B5C-4DB8-817D-F92DF00215AE"}, {"start": 239616, "size": 200 * GB // 512}]}
+
+    def scan(blocks, table, probe=0):
+        global run
+        lines = []
+
+        def fake(*c):
+            if c[0] == "lsblk":
+                return 0, json.dumps({"blockdevices": blocks}), ""
+            if c[0] == "sfdisk":
+                return (0, json.dumps({"partitiontable": table}), "") if table else (1, "", "")
+            if c[0] == "ntfs-3g.probe":
+                return probe, "", ""
+            if c[0] == "ntfsresize":
+                return 0, f"You might resize at {60 * GB} bytes or", ""
+            return 0, "", ""
+
+        keep, run = run, fake
+        old, globals()["say"] = say, lambda *f: lines.append(f)
+        was, os.path.isdir = os.path.isdir, lambda p: True
+        try:
+            main()
+        finally:
+            run, globals()["say"], os.path.isdir = keep, old, was
+        return lines
+
+    for blocks in ([{**disk, "children": parts}], [disk] + parts):
+        r = scan(blocks, table)
+        assert [x for x in r if x[0] == "DISK"][0][5] == "windows", r
+        assert [x[0] for x in r] == ["MACHINE", "DISK", "FREE", "SHRINK"], r
+        assert r[3][5] == room(200 * GB, 60 * GB)
+        assert [x[1] for x in scan(blocks, table, 14) if x[0] == "NOTE"] == ["sleeping"]
+        assert [x[1] for x in scan(blocks, table, 15) if x[0] == "NOTE"] == ["unclean"]
+    # The kernel lists no partitions but the table does: never "empty".
+    assert scan([disk], table)[1][5] == "windows"
+    assert scan([disk], None)[1][5] == "empty"
+    assert scan([{**disk, "fstype": "ext4"}], None)[1][5] == "used"
+    locked = [dict(parts[0]), {**parts[2], "fstype": "BitLocker"}]
+    r = scan([{**disk, "children": locked}], table)
+    assert r[1][5] == "windows" and {x[1] for x in r if x[0] == "NOTE"} == {"recovery-key", "bitlocker"} and not [x for x in r if x[0] == "SHRINK"]
+    print("ok")
+
+
+if __name__ == "__main__":
+    test() if sys.argv[1:] == ["--test"] else main()

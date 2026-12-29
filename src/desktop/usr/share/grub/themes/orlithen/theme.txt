@@ -1,0 +1,13 @@
+desktop-image: "background.png"
+desktop-image-scale-method: "crop"
+title-text: ""
+terminal-left: "0"
+terminal-top: "0"
+terminal-width: "100%"
+terminal-height: "100%"
+terminal-border: "0"
+terminal-font: "Unifont Regular 16"
++ image { left = 50%-48 top = 18% width = 96 height = 96 file = "logo.png" }
++ label { left = 0 top = 18%+116 width = 100% align = "center" color = "#eaf2ff" text = "Orlithen OS" font = "Inter Regular 20" }
++ boot_menu { left = 50%-230 top = 50% width = 460 height = 200 item_font = "Inter Regular 16" item_color = "#a7b6cc" selected_item_color = "#69d9ff" item_height = 34 item_padding = 8 item_spacing = 4 scrollbar = false }
++ label { left = 0 top = 100%-50 width = 100% align = "center" id = "__timeout__" color = "#8493ab" text = "Starting in %d s" font = "Inter Regular 16" }

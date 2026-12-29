@@ -1,0 +1,62 @@
+border.width: 1
+padding.width: 8
+padding.height: 6
+window.handle.width: 0
+window.client.padding.width: 0
+window.label.text.justify: center
+window.active.border.color: #2a3c5e
+window.inactive.border.color: #18233a
+window.active.title.separator.color: #0d1526
+window.inactive.title.separator.color: #0b1222
+window.active.title.bg: Solid Flat
+window.active.title.bg.color: #0d1526
+window.inactive.title.bg: Solid Flat
+window.inactive.title.bg.color: #0b1222
+window.active.label.bg: Parentrelative
+window.active.label.text.color: #eaf2ff
+window.inactive.label.bg: Parentrelative
+window.inactive.label.text.color: #6b7a93
+window.active.button.unpressed.bg: Parentrelative
+window.active.button.unpressed.image.color: #a7b6cc
+window.active.button.hover.bg: Solid Flat
+window.active.button.hover.bg.color: #1b2a44
+window.active.button.hover.image.color: #69d9ff
+window.active.button.pressed.bg: Solid Flat
+window.active.button.pressed.bg.color: #22355a
+window.active.button.pressed.image.color: #69d9ff
+window.active.button.disabled.bg: Parentrelative
+window.active.button.disabled.image.color: #33425c
+window.active.button.toggled.unpressed.bg: Parentrelative
+window.active.button.toggled.unpressed.image.color: #a7b6cc
+window.inactive.button.unpressed.bg: Parentrelative
+window.inactive.button.unpressed.image.color: #56657d
+window.inactive.button.disabled.bg: Parentrelative
+window.inactive.button.disabled.image.color: #2a3750
+window.inactive.button.toggled.unpressed.bg: Parentrelative
+window.inactive.button.toggled.unpressed.image.color: #56657d
+menu.border.width: 1
+menu.border.color: #22314e
+menu.overlap.x: 2
+menu.separator.color: #22314e
+menu.separator.padding.height: 4
+menu.separator.padding.width: 8
+menu.title.bg: Solid Flat
+menu.title.bg.color: #131d31
+menu.title.text.color: #8493ab
+menu.items.bg: Solid Flat
+menu.items.bg.color: #131d31
+menu.items.text.color: #eaf2ff
+menu.items.disabled.text.color: #56657d
+menu.items.active.bg: Solid Flat
+menu.items.active.bg.color: #22355a
+menu.items.active.text.color: #eaf2ff
+osd.border.width: 1
+osd.border.color: #22314e
+osd.bg: Solid Flat
+osd.bg.color: #131d31
+osd.label.bg: Parentrelative
+osd.label.text.color: #eaf2ff
+osd.hilight.bg: Solid Flat
+osd.hilight.bg.color: #69d9ff
+osd.unhilight.bg: Solid Flat
+osd.unhilight.bg.color: #22314e

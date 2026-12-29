@@ -1,0 +1,215 @@
+#!/bin/bash
+# Installs Orlithen OS from the running ISO, to a whole disk or next to Windows.
+#   mode=erase  disk=/dev/sda
+#   mode=free   disk=/dev/sda start=SECTOR bytes=SIZE      (unused space)
+#   mode=shrink disk=/dev/sda part=/dev/sda3 bytes=SIZE    (taken from Windows)
+# Reads key=value lines on standard input, prints PROGRESS and ERROR lines.
+set -Eeuo pipefail
+LOG=/var/log/orlithen-install.log
+exec 3>&1 >>"$LOG" 2>&1
+say(){ echo "PROGRESS $1 $2" >&3; echo "== $1 $2"; }
+T=/run/orlithen-target
+clean(){ set +e; for m in dev/pts dev proc sys/firmware/efi/efivars sys run boot/efi ''; do mountpoint -q "$T/$m" && umount "$T/$m"; done; }
+CHANGED=
+die(){ trap - ERR; echo "ERROR $1${CHANGED:+ $CHANGED}" >&3; clean; exit 1; }
+trap 'die "a step failed (line $LINENO)."' ERR
+
+declare -A V
+while IFS= read -r l; do [[ $l == *=* ]] && V[${l%%=*}]=${l#*=}; done || true
+disk=${V[disk]-} user=${V[user]-} host=${V[host]-} zone=${V[zone]-} keys=${V[keys]-} name=${V[name]-}
+mode=${V[mode]-erase} part=${V[part]-} start=${V[start]-0} bytes=${V[bytes]-0}
+[ "$(id -u)" = 0 ] || die "this needs administrator rights."
+[ -e /run/orlithen-live ] || die "this only works from the Orlithen OS ISO."
+[[ $disk =~ ^/dev/[a-z0-9]+$ && -b $disk && $(lsblk -dno TYPE "$disk") = disk ]] || die "that disk isn't there any more."
+[[ $user =~ ^[a-z][a-z0-9_-]{0,30}$ ]] && ! getent passwd "$user" >/dev/null || die "that login name can't be used."
+[[ $host =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || die "that computer name can't be used."
+[[ $zone =~ ^[A-Za-z0-9_/+-]+$ && -f /usr/share/zoneinfo/$zone ]] || die "that time zone isn't known."
+[[ $keys =~ ^[a-z_]+$ ]] || die "that keyboard isn't known."
+[ -n "${V[pass]-}" ] || die "the password is missing."
+case $mode in
+  erase) [ "$(blockdev --getsize64 "$disk")" -ge 10000000000 ] || die "the disk is too small." ;;
+  free|shrink)
+    [[ $start =~ ^[0-9]+$ && $bytes =~ ^[0-9]+$ && $bytes -ge 19000000000 ]] || die "that's too little space for Orlithen OS."
+    [ -d /sys/firmware/efi ] || die "installing next to Windows only works when the PC starts with UEFI."
+    ;;
+  *) die "that kind of installation isn't known." ;;
+esac
+SQ=/run/live/medium/live/filesystem.squashfs
+[ -f "$SQ" ] || die "the system files aren't on the ISO."
+src=$(findmnt -no SOURCE /run/live/medium || true)
+[[ $src != "$disk"* ]] || die "that's the disk Orlithen OS is running from."
+
+case $disk in *[0-9]) P=${disk}p ;; *) P=$disk ;; esac
+MIB=1048576
+# The device for the partition that begins at a sector.
+at(){ sfdisk --json "$disk" | python3 -Ic 'import json,sys
+print(next((p["node"] for p in json.load(sys.stdin)["partitiontable"]["partitions"] if p["start"]==int(sys.argv[1])),""))' "$1"; }
+wait_for(){ for _ in $(seq 40); do [ -b "$1" ] && return 0; sleep 0.25; done; return 1; }
+
+if [ "$mode" = erase ]; then
+  say 2 "Preparing the disk"
+  for p in $(lsblk -lnpo NAME "$disk"); do
+    swapoff "$p" 2>/dev/null || true
+    while mp=$(findmnt -rno TARGET -S "$p" | head -n1) && [ -n "$mp" ]; do umount "$mp" || die "the disk is in use."; done
+  done
+  wipefs -af "$disk"
+  # Both ways of starting a PC get what they need, so the disk works in either.
+  parted -s -a optimal "$disk" mklabel gpt \
+    mkpart bios 1MiB 3MiB set 1 bios_grub on \
+    mkpart EFI fat32 3MiB 259MiB set 2 esp on \
+    mkpart Orlithen ext4 259MiB 100%
+  partprobe "$disk" || true
+  udevadm settle
+  EFI=${P}2 ROOT=${P}3
+  wait_for "$ROOT" || die "the new partitions didn't appear."
+  mkfs.vfat -F 32 -n EFI "$EFI"
+else
+  say 2 "Checking the disk"
+  # Nothing on this disk may be open while its partitions change.
+  for p in $(lsblk -lnpo NAME "$disk"); do
+    [ -z "$(findmnt -rno TARGET -S "$p" | head -n1)" ] || umount "$p" || die "the disk is in use. Close the Files window and try again."
+  done
+  [ "$(lsblk -dno PTTYPE "$disk")" = gpt ] || die "this disk's layout can't be shared."
+  EFI=$(lsblk -lnpo NAME,PARTTYPE,FSTYPE "$disk" | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" && $3=="vfat" {print $1; exit}')
+  [ -b "$EFI" ] || die "I can't find the start partition that Windows uses."
+  mkdir -p $T
+  mount -o ro "$EFI" $T || die "the start partition can't be read."
+  room=$(df --output=avail -B1 $T | tail -n1); umount $T
+  [ "$room" -ge 12000000 ] || die "the start partition is full."
+  SS=$(blockdev --getss "$disk")
+  TABLE=$(sfdisk -d "$disk")
+  echo "$TABLE" > /var/log/orlithen-partitions-before.txt
+
+  if [ "$mode" = shrink ]; then
+    [[ $part == "$P"* && -b $part && $(lsblk -no FSTYPE "$part") = ntfs ]] || die "that Windows partition isn't there any more."
+    # Ask again now: things may have changed since the list was made.
+    max=$(/usr/lib/orlithen/disks | awk -F'\t' -v p="$part" '$1=="SHRINK" && $2==p {print $6}')
+    [ -n "$max" ] && [ "$bytes" -le "$max" ] || die "Windows can't safely give away that much space."
+    n=${part#"$P"} first=$(($(cat "/sys/class/block/${part##*/}/start") * 512 / SS))
+    old=$(blockdev --getsize64 "$part")
+    new=$(((old - bytes) / MIB * MIB))
+    # The files end 1 MiB before the partition does, so rounding can never cut into them.
+    fs=$((new - MIB))
+    say 3 "Checking that Windows can be made smaller"
+    ntfsresize --no-action --no-progress-bar --size $fs "$part" </dev/null || die "Windows can't safely be made smaller. Nothing was changed."
+    say 4 "Making Windows smaller (don't turn off the PC)"
+    CHANGED="Start Windows once and let it check its disk before you try again."
+    yes y | ntfsresize --no-progress-bar --size $fs "$part" || [ "${PIPESTATUS[1]}" = 0 ] || die "making Windows smaller stopped part way."
+    sync
+    echo ",$((new / SS))" | sfdisk --no-reread -N "$n" "$disk" || die "the partition couldn't be made smaller."
+    partprobe "$disk" || true; udevadm settle
+    [ "$(blockdev --getsize64 "$part")" = "$new" ] || die "the partition has the wrong size."
+    # Let the file system fill its partition exactly, so its backup start sector is where
+    # Windows looks for it. --force: the first step marked the disk for a check, as it should.
+    yes y | ntfsresize --force --no-progress-bar "$part" || true
+    sync
+    CHANGED="Windows is fine and only smaller; the space next to it is free."
+    step=$((MIB / SS)); start=$(((first + new / SS + step - 1) / step * step))
+    count=$(((first + old / SS) / step * step - start))
+  else
+    count=$((bytes / SS))
+  fi
+
+  say 5 "Making room for Orlithen OS"
+  python3 -Ic 'import json,subprocess,sys
+d,a,n=sys.argv[1],int(sys.argv[2]),int(sys.argv[3])
+t=json.loads(subprocess.check_output(["sfdisk","--json",d]))["partitiontable"]
+sys.exit(a<t["firstlba"] or a+n-1>t["lastlba"] or any(p["start"]<a+n and a<p["start"]+p["size"] for p in t["partitions"]))' "$disk" "$start" "$count" || die "that space isn't free any more."
+  echo "start=$start, size=$count, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"Orlithen\"" | sfdisk --no-reread --append "$disk" || die "the new partition couldn't be made."
+  partprobe "$disk" || true; udevadm settle
+  ROOT=$(at "$start")
+  [ -n "$ROOT" ] && wait_for "$ROOT" || die "the new partition didn't appear."
+  # One last look before formatting: it must be the new, empty one.
+  [ "$(blockdev --getsize64 "$ROOT")" = $((count * SS)) ] && ! grep -qF "$ROOT :" <<< "$TABLE" || die "the new partition isn't the one I expected."
+fi
+mkfs.ext4 -F -q -L Orlithen "$ROOT"
+mkdir -p $T
+mount "$ROOT" $T
+mkdir -p $T/boot/efi
+mount "$EFI" $T/boot/efi
+
+say 6 "Copying Orlithen OS"
+{ unsquashfs -f -percentage -d $T "$SQ" 2>>"$LOG" || echo FAILED; } | tr '\r' '\n' | {
+  last=-1; ok=1
+  while read -r n _; do
+    [ "$n" = FAILED ] && ok=0
+    [[ $n =~ ^[0-9]+$ ]] && [ "$n" != "$last" ] && { last=$n; say $((6 + n * 66 / 100)) "Copying Orlithen OS"; }
+  done
+  [ $ok = 1 ]
+} || die "copying the files didn't work. The ISO may be damaged."
+
+say 74 "Setting up your account"
+cat > $T/etc/fstab <<F
+UUID=$(blkid -s UUID -o value "$ROOT") / ext4 defaults,noatime 0 1
+UUID=$(blkid -s UUID -o value "$EFI") /boot/efi vfat umask=0077 0 1
+F
+echo "$host" > $T/etc/hostname
+printf '127.0.0.1 localhost\n127.0.1.1 %s\n::1 localhost ip6-localhost ip6-loopback\n' "$host" > $T/etc/hosts
+ln -sfn "/usr/share/zoneinfo/$zone" $T/etc/localtime
+echo "$zone" > $T/etc/timezone
+# French and Belgian keyboards in Windows type numbers with Caps Lock; people expect that here too.
+case $keys in fr|be) xo=caps:shiftlock ;; *) xo= ;; esac
+printf 'XKBMODEL="pc105"\nXKBLAYOUT="%s"\nXKBVARIANT=""\nXKBOPTIONS="%s"\nBACKSPACE="guess"\n' "$keys" "$xo" > $T/etc/default/keyboard
+: > $T/etc/machine-id
+for m in dev dev/pts proc sys run; do mount --bind /$m $T/$m; done
+[ -d /sys/firmware/efi/efivars ] && mount -t efivarfs efivarfs $T/sys/firmware/efi/efivars || true
+in_t(){ env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive chroot $T "$@"; }
+in_t useradd -m -s /bin/bash -G sudo,adm,audio,video,plugdev,netdev,cdrom "$user"
+in_t usermod -c "$name" "$user"
+in_t usermod -aG gamemode "$user" 2>/dev/null || true
+printf '%s:%s\n' "$user" "${V[pass]}" | in_t chpasswd
+unset 'V[pass]'
+
+say 78 "Removing the trial parts"
+rm -f $T/etc/systemd/system/multi-user.target.wants/orlithen-live.service
+in_t apt-get purge -y -q live-boot live-boot-initramfs-tools
+say 86 "Preparing to start from this disk"
+kv=$(ls $T/lib/modules | sort -V | tail -n1)
+[ -f "$T/boot/initrd.img-$kv" ] && in_t update-initramfs -u -k all || in_t update-initramfs -c -k "$kv"
+say 94 "Installing the start menu"
+mkdir -p $T/boot/grub/themes
+cp -r $T/usr/share/grub/themes/orlithen $T/boot/grub/themes/
+# Remember where Windows starts from, on this disk or another one.
+for e in $(lsblk -lnpo NAME,PARTTYPE | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1}'); do
+  # Ours is mounted already; look at the others for a moment.
+  look=$T/boot/efi
+  if [ "$e" != "$EFI" ]; then look=/run/orlithen-esp; mkdir -p $look; mount -o ro "$e" $look 2>/dev/null || continue; fi
+  if [ -f $look/EFI/Microsoft/Boot/bootmgfw.efi ]; then echo "WINDOWS_ESP=$(blkid -s UUID -o value "$e")" > $T/etc/default/orlithen-windows; fi
+  [ "$e" = "$EFI" ] || umount $look
+done
+[ "$mode" = erase ] || [ -f $T/etc/default/orlithen-windows ] || say 94 "Windows' start file wasn't found, so it won't be in the menu"
+if [ -f $T/etc/default/orlithen-windows ]; then
+  printf '# Two systems: show the menu so you can choose.\nGRUB_TIMEOUT_STYLE=menu\nGRUB_TIMEOUT=10\n' > $T/etc/default/grub.d/zz-two-systems.cfg
+  # Windows keeps the PC clock in local time. Do the same, or both show the wrong hour.
+  printf '0.0 0 0.0\n0\nLOCAL\n' > $T/etc/adjtime
+fi
+if [ "$mode" = erase ]; then
+  in_t grub-install --target=i386-pc "$disk"
+  in_t grub-install --target=x86_64-efi --uefi-secure-boot --efi-directory=/boot/efi --removable --no-nvram
+else
+  cp /var/log/orlithen-partitions-before.txt $T/var/backups/
+  # Updates must leave Windows' own fallback start file alone as well.
+  echo "grub-efi-amd64 grub2/force_efi_extra_removable boolean false" | in_t debconf-set-selections
+fi
+if [ -d /sys/firmware/efi ]; then
+  if ! in_t grub-install --target=x86_64-efi --uefi-secure-boot --efi-directory=/boot/efi --bootloader-id=orlithen --no-extra-removable; then
+    [ "$mode" = erase ] || die "the start menu couldn't be added. Windows still starts as before."
+  fi
+fi
+# The signed GRUB in the fallback place looks in /boot/grub on the start partition instead.
+if [ -f $T/boot/efi/EFI/BOOT/grub.cfg ] && [ "$mode" = erase ]; then mkdir -p $T/boot/efi/boot/grub; cp $T/boot/efi/EFI/BOOT/grub.cfg $T/boot/efi/boot/grub/; fi
+# Ubuntu's signed GRUB looks for its settings in EFI/ubuntu; only fill that in if nobody else uses it.
+for d in orlithen BOOT; do
+  f=$T/boot/efi/EFI/$d/grub.cfg
+  if [ -f "$f" ] && [ ! -e $T/boot/efi/EFI/ubuntu/grub.cfg ]; then mkdir -p $T/boot/efi/EFI/ubuntu; cp "$f" $T/boot/efi/EFI/ubuntu/grub.cfg; fi
+done
+in_t update-grub
+grep -q "vmlinuz-$kv" $T/boot/grub/grub.cfg || die "the start menu came out empty."
+if [ -f $T/etc/default/orlithen-windows ] && [ -d /sys/firmware/efi ]; then
+  grep -q 'menuentry "Windows"' $T/boot/grub/grub.cfg || die "Windows is missing from the start menu. Windows still starts as before."
+fi
+say 98 "Finishing"
+sync
+clean
+mountpoint -q $T && die "the disk couldn't be closed properly."
+say 100 "Done"

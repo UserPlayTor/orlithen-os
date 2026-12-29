@@ -1,0 +1,23 @@
+# Builds the ISO and puts it on the Releases page.
+# It only runs when the owner starts it: Actions > Build the ISO > Run workflow.
+name: Build the ISO
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the build tools
+        run: sudo ./build.sh deps
+      - name: Build
+        run: sudo env "PATH=$PATH" "HOME=$HOME" ./build.sh
+      - name: Put it on the Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' src/Cargo.toml | head -1)
+          gh release view "v$V" >/dev/null 2>&1 || gh release create "v$V" --target "$GITHUB_SHA" --title "Orlithen OS $V" --notes "Orlithen OS $V. Read the guide and back up your files before installing."
+          gh release upload "v$V" "out/orlithen-os-$V-amd64.iso" "out/orlithen-os-$V-amd64.iso.sha256" docs/Orlithen-OS-Guide.pdf --clobber

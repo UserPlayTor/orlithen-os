@@ -1,0 +1,8 @@
+[package]
+name = "orlithen-shell"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+gtk = { version = "0.18", features = ["v3_24"] }
+gio = "0.18"
+glib = "0.18"

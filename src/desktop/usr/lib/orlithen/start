@@ -1,0 +1,52 @@
+#!/bin/sh
+# Starts the Orlithen desktop.
+export XDG_CURRENT_DESKTOP=Orlithen XDG_SESSION_DESKTOP=orlithen DESKTOP_SESSION=orlithen
+export XDG_CONFIG_DIRS=/etc/xdg/orlithen:/etc/xdg
+# In a virtual machine there is no graphics card to draw with, so draw plainly.
+if systemd-detect-virt -qv; then export GSK_RENDERER=cairo; fi
+export GTK_A11Y=none NO_AT_BRIDGE=1
+# Frame rate counter for games, when switched on in Settings.
+[ "$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/orlithen/mangohud" 2>/dev/null)" = on ] && export MANGOHUD=1
+export QT_QPA_PLATFORMTHEME=gtk3 XCURSOR_THEME=DMZ-White XCURSOR_SIZE=24
+C=${XDG_CONFIG_HOME:-$HOME/.config}/orlithen
+mkdir -p "$C"
+dbus-update-activation-environment --systemd DISPLAY XAUTHORITY GTK_A11Y NO_AT_BRIDGE ${GSK_RENDERER:+GSK_RENDERER} XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_CONFIG_DIRS XCURSOR_THEME XCURSOR_SIZE >/dev/null 2>&1
+
+DPI=$(cat "$C/dpi" 2>/dev/null); case $DPI in 96|120|144) ;; *) DPI=96 ;; esac
+xrdb -merge <<X
+Xft.dpi: $DPI
+Xft.antialias: 1
+Xft.hinting: 1
+Xft.hintstyle: hintslight
+Xft.rgba: none
+Xcursor.theme: DMZ-White
+Xcursor.size: 24
+X
+xsetroot -cursor_name left_ptr -solid '#080d18'
+/usr/lib/orlithen/keys $(head -n1 "$C/keyboard" 2>/dev/null)
+if [ -s "$C/display" ]; then
+  read -r OUT MODE RATE < "$C/display"; xrandr --output "$OUT" --mode "$MODE" ${RATE:+--rate "$RATE"}
+else
+  # Virtual machines often start at 800x600, which is too small for most windows.
+  xrandr -q | awk '/ connected/ && !o { o = $1 } /\*/ && !w { split($1, m, "x"); w = m[1] }
+    $1 == "1280x800" { a = $1 } $1 == "1024x768" { b = $1 }
+    END { if (o && w && w < 1024 && (a || b)) print o, (a ? a : b) }' | while read -r OUT MODE; do xrandr --output "$OUT" --mode "$MODE"; done
+fi
+xset s 600 dpms 0 0 900
+command -v xdg-user-dirs-update >/dev/null && xdg-user-dirs-update
+
+/usr/lib/orlithen/mouse
+/usr/lib/orlithen/session &
+# The taskbar comes back by itself if it ever stops, for as long as the desktop runs.
+( while xset q >/dev/null 2>&1; do tint2 -c /etc/xdg/orlithen/tint2/tint2rc; echo "$(date '+%F %T') the taskbar stopped ($?)" >&2; sleep 1; done ) >/dev/null 2>"$C/taskbar.log" &
+/usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1 &
+xcape -t 300 -e 'Super_L=Super_L|space' >/dev/null 2>&1 &
+# The network tray icon is only worth its memory where there is Wi-Fi to choose.
+# A Wi-Fi card can take a while to wake up, so keep looking for two minutes.
+( for _ in $(seq 40); do nmcli -t -f TYPE device | grep -qx wifi && exec nm-applet; sleep 3; done ) >/dev/null 2>&1 &
+# Apps the person asked to start at sign-in (Orlithen Play, Steam and others write these).
+for f in "${XDG_CONFIG_HOME:-$HOME/.config}"/autostart/*.desktop; do
+  [ -f "$f" ] && ! grep -qiE '^(Hidden=true|X-GNOME-Autostart-enabled=false)' "$f" && ( sleep 3; exec gio launch "$f" ) >/dev/null 2>&1 &
+done
+[ -e /run/orlithen-live ] && [ ! -e /run/orlithen-live/welcomed ] && ( sleep 1; exec orlithen-welcome ) &
+exec openbox

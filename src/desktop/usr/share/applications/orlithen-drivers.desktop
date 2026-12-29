@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Drivers
+Comment=Check your devices and install missing drivers
+Exec=orlithen-drivers
+Icon=orlithen-drivers
+Categories=Settings;System;
+Keywords=nvidia;amd;graphics;gpu;printer;bluetooth;wifi;hardware;devices;
+StartupNotify=true

@@ -1,0 +1,4 @@
+#!/bin/sh
+F=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/orlithen/wallpaper" 2>/dev/null)
+[ -f "$F" ] || F=/usr/share/backgrounds/orlithen/1-horizon.jpg
+exec feh --no-fehbg --bg-fill -- "$F"

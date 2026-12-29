@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Orlithen</vendor>
+  <action id="org.orlithen.orl.run">
+    <description>Install, remove and update apps</description>
+    <message>Type your password to change the apps on this computer.</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/orl</annotate>
+  </action>
+  <action id="org.orlithen.orl.refresh">
+    <description>Refresh the list of available apps</description>
+    <message>Type your password to refresh the app list.</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>yes</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/orlithen/refresh-apps</annotate>
+  </action>
+  <action id="org.orlithen.first">
+    <description>Choose which system starts first</description>
+    <message>Type your password to change the start menu.</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/orlithen/first</annotate>
+  </action>
+</policyconfig>

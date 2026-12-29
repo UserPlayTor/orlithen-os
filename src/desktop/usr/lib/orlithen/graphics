@@ -1,0 +1,29 @@
+#!/bin/sh
+# Gets the graphics drivers ready before the login screen starts.
+# NVIDIA's own driver: load it now. On laptops with two graphics chips the login screen
+# otherwise starts first, and freezes when the second chip appears later.
+# nouveau: only where it is the sole way to a good picture, an older NVIDIA card (before the
+# RTX/GTX 16 generations) with no other graphics chip. Everyone else uses the Intel/AMD chip,
+# or the PC's own basic screen until the NVIDIA driver is in.
+P=${ORLITHEN_PCI:-/sys/bus/pci/devices}
+modprobe=${ORLITHEN_MODPROBE:-/usr/sbin/modprobe}
+nv= other= new=
+for d in "$P"/*; do
+  case $(cat "$d/class" 2>/dev/null) in 0x03*) ;; *) continue ;; esac
+  if [ "$(cat "$d/vendor")" = 0x10de ]; then
+    nv=1; [ $(($(cat "$d/device"))) -lt $((0x1e00)) ] || new=1
+  else other=1; fi
+done
+[ -n "$nv" ] || { echo "no NVIDIA card"; exit 0; }
+grep -qw nomodeset "${ORLITHEN_CMDLINE:-/proc/cmdline}" && { echo "basic graphics chosen"; exit 0; }
+if ${ORLITHEN_MODINFO:-/usr/sbin/modinfo} nvidia-drm >/dev/null 2>&1; then
+  echo "loading the NVIDIA driver"
+  $modprobe nvidia-drm || { echo "it didn't load"; exit 0; }
+  # The login screen looks for graphics chips once, so wait until this one is listed.
+  udevadm settle -t 10 2>/dev/null
+  exit 0
+fi
+[ -z "$other" ] || { echo "another graphics chip is present"; exit 0; }
+[ -z "$new" ] || { echo "newer NVIDIA card"; exit 0; }
+echo "older NVIDIA card: loading nouveau"
+exec $modprobe nouveau

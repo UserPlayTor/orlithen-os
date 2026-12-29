@@ -1,0 +1,14 @@
+#!/bin/sh
+# first windows|orlithen : which system the start menu picks when nobody chooses. Needs root.
+set -e
+F=/etc/default/grub.d/zz-first-system.cfg
+[ "$(id -u)" = 0 ] || exit 1
+[ -f /etc/default/orlithen-windows ] || { echo "There is no other system in the start menu."; exit 1; }
+case $1 in windows) want=Windows ;; orlithen) want=0 ;; *) exit 1 ;; esac
+old=$(cat $F 2>/dev/null || true)
+printf '# Chosen in Settings.\nGRUB_DEFAULT="%s"\n' "$want" > $F
+if update-grub >/dev/null 2>&1 && grep -q "set default=\"$want\"" /boot/grub/grub.cfg && grep -q 'menuentry "Windows"' /boot/grub/grub.cfg; then exit 0; fi
+if [ -n "$old" ]; then echo "$old" > $F; else rm -f $F; fi
+update-grub >/dev/null 2>&1 || true
+echo "The start menu couldn't be changed, so I put it back."
+exit 1

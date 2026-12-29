@@ -1,0 +1,13 @@
+#!/bin/sh
+# keys [LAYOUT] : sets the keyboard, and whether Caps Lock types numbers as it does in Windows.
+# ~/.config/orlithen/caps-numbers holds on or off; without it, what the computer was installed with stays.
+C=${XDG_CONFIG_HOME:-$HOME/.config}/orlithen
+q=$(setxkbmap -query)
+l=${1:-$(echo "$q" | sed -n 's/^layout: *//p')}
+o=$(echo "$q" | sed -n 's/^options: *//p' | tr ',' '\n' | grep -vx 'caps:shiftlock' | paste -sd,)
+case $(cat "$C/caps-numbers" 2>/dev/null) in
+  on) o=${o:+$o,}caps:shiftlock ;;
+  off) ;;
+  *) case $l in fr|be) echo "$q" | grep -q caps:shiftlock || [ -n "$ORLITHEN_INSTALLING" ] && o=${o:+$o,}caps:shiftlock ;; esac ;;
+esac
+setxkbmap -layout "$l" -option "" ${o:+-option "$o"}
